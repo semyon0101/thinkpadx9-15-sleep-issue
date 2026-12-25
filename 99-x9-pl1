@@ -1,0 +1,82 @@
+#!/usr/bin/bash
+# systemd-sleep hook for the ThinkPad X9-15 Gen 1.
+set -euo pipefail
+
+hook=/usr/lib/systemd/system-sleep/99-x9-pl1
+domain=/sys/class/powercap/intel-rapl-mmio:0
+model=/sys/class/dmi/id/product_version
+window=$domain/constraint_0_time_window_us
+state=/run/x9-pl1/original
+
+check_layout() {
+    [[ $(<"$model") == 'ThinkPad X9-15 Gen 1' &&
+       $(<"$domain/name") == package-0 &&
+       $(<"$domain/constraint_0_name") == long_term &&
+       $(<"$domain/enabled") == 1 ]] || {
+        echo 'X9 PL1 — неподходящая модель или интерфейс RAPL' >&2
+        return 1
+    }
+}
+
+restore() {
+    [[ -s $state ]] || return 0
+    local saved attempt
+    saved=$(<"$state")
+    [[ $saved =~ ^[0-9]+$ && $saved -gt 1000000 ]] || return 1
+    for ((attempt=1; attempt<=3; attempt++)); do
+        if [[ $(<"$window") == "$saved" ]] ||
+           { printf '%s\n' "$saved" > "$window" && [[ $(<"$window") == "$saved" ]]; }; then
+            echo "X9 PL1 — восстановлено $saved мкс"
+            : > "$state"
+            return 0
+        fi
+        /usr/bin/sleep 0.1
+    done
+    echo "X9 PL1 — ошибка восстановления $saved мкс в $window" >&2
+    return 1
+}
+
+pulse() {
+    check_layout
+    local saved actual
+    saved=$(<"$window")
+    [[ $saved =~ ^[0-9]+$ && $saved -gt 1000000 && -w $window ]] || {
+        echo "X9 PL1 — пропуск, проверьте доступ и текущее окно ($saved мкс)" >&2
+        return 1
+    }
+    printf '%s\n' "$saved" > "$state"
+    trap 'restore || exit 1' EXIT
+    trap 'exit 1' TERM INT HUP
+    printf '125000\n' > "$window"
+    actual=$(<"$window")
+    echo "X9 PL1 — исходное окно $saved мкс, прочитано $actual мкс"
+    [[ $actual =~ ^[0-9]+$ && $actual -ge 120000 && $actual -le 130000 ]] || {
+        echo 'X9 PL1 — неожиданное окно, возвращаю исходное' >&2
+        return 1
+    }
+    /usr/bin/sleep 5
+}
+
+case ${1:-} in
+    post)
+        [[ ${2:-} == suspend ]] || exit 0
+        exec /usr/bin/systemd-run --no-block --collect --unit=x9-pl1.service \
+            --property=RuntimeDirectory=x9-pl1 \
+            --property="ExecStopPost=$hook restore" "$hook" pulse
+        ;;
+    pulse) pulse ;;
+    restore) restore ;;
+    --check)
+        check_layout
+        echo "X9 PL1 — текущее окно $(<"$window") мкс"
+        ;;
+    --test)
+        # Run synchronously without installing the hook or suspending.
+        exec 9>/run/x9-pl1-test.lock
+        /usr/bin/flock -n 9
+        state=/run/x9-pl1-test.original
+        pulse
+        ;;
+    pre) exit 0 ;;
+    *) echo 'Используйте --check или --test' >&2; exit 2 ;;
+esac

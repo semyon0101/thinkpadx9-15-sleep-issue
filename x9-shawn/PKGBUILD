@@ -1,0 +1,26 @@
+pkgname=lnl-pl1-resume-fix-dkms
+pkgver=0.1.g51d091a
+pkgrel=1
+pkgdesc="Lunar Lake PL1 s2idle resume workaround by Shawn Nematbakhsh"
+arch=('x86_64')
+options=('!debug')
+url="https://github.com/snematbakhsh/lunar-lake-s2idle-pl1/tree/51d091abb00f622a3b79b6d57e12f9ea7db852dd/kmod"
+license=('GPL-2.0-only')
+depends=('dkms' 'linux-headers')
+source=('lnl_pl1_resume_fix.c' 'Makefile' 'dkms.conf')
+sha256sums=('f96dd3eb16523400493b245e61d2efbaf11c85c961e5f5be4bfdf8751493ad59'
+            'cb3bb68435c9a90efb36b8c55c480c40f91c7f7de319e814561fd0737dbbb190'
+            'faba656289baa957a3b756087708df6337ebb763470c4c5fb5d70a31e8eb3c5b')
+
+package() {
+    local PACKAGE_NAME PACKAGE_VERSION
+    source "$srcdir/dkms.conf"
+    if [[ $PACKAGE_VERSION != "$pkgver" || $PACKAGE_NAME != lnl_pl1_resume_fix ]]; then
+        error "DKMS name or version does not match PKGBUILD"
+        return 1
+    fi
+
+    install -Dm644 -t "$pkgdir/usr/src/$PACKAGE_NAME-$pkgver" "${source[@]}"
+    install -d "$pkgdir/usr/lib/modules-load.d"
+    printf '%s\n' "$PACKAGE_NAME" > "$pkgdir/usr/lib/modules-load.d/$PACKAGE_NAME.conf"
+}

@@ -1,0 +1,16 @@
+# Local diagnostics
+/resume*.csv
+/resume*.log
+__pycache__/
+*.pyc
+
+# Build products
+/.build/
+/dist/
+
+# Local tools and credentials
+/.agents/
+/.codex/
+/.aws/
+.env
+.env.*
