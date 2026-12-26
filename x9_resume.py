@@ -1,4 +1,4 @@
-"""One resume trace for the X9-15. Writes CSV to stdout only."""
+"""Record one ThinkPad X9-15 resume and write CSV to standard output."""
 import argparse
 import csv
 import signal
@@ -116,7 +116,7 @@ def eligible(saved):
 def pulse(saved, record):
     # Defer terminal interruptions until the original time window is verified.
     if not eligible(saved):
-        print("Тест пропущен. Параметры MMIO изменились.", file=sys.stderr)
+        print("Skipping the test because the MMIO settings changed.", file=sys.stderr)
         return
     mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT, signal.SIGHUP, signal.SIGTERM})
     try:
@@ -124,13 +124,13 @@ def pulse(saved, record):
             WINDOW.write_text("125000\n")
             actual = read(WINDOW)
             if not actual.isdigit() or not 120000 <= int(actual) <= 130000:
-                raise ValueError(f"Неожиданное окно PL1 {actual} мкс")
+                raise ValueError(f"Unexpected PL1 window of {actual} us")
             end = time.monotonic() + 5
             while time.monotonic() < end:
                 record("pulse")
                 time.sleep(0.25)
         except (OSError, ValueError) as exc:
-            print(f"Ошибка теста PL1 — {exc}", file=sys.stderr)
+            print(f"PL1 test failed — {exc}", file=sys.stderr)
         finally:
             for _ in range(3):
                 if read(WINDOW) == saved:
@@ -140,8 +140,8 @@ def pulse(saved, record):
                 except OSError:
                     time.sleep(0.05)
             if read(WINDOW) != saved:
-                raise RuntimeError(f"Не удалось вернуть {saved} мкс в {WINDOW}. Перезагрузите ноутбук.")
-            print(f"Проверено исходное окно PL1 {saved} мкс.", file=sys.stderr)
+                raise RuntimeError(f"Failed to restore {saved} us in {WINDOW}. Reboot the laptop.")
+            print(f"Verified the original PL1 window of {saved} us.", file=sys.stderr)
     finally:
         signal.pthread_sigmask(signal.SIG_SETMASK, mask)
     record("restored")
@@ -150,30 +150,30 @@ def pulse(saved, record):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--check", action="store_true", help="один снимок без изменений")
-    mode.add_argument("--test-pl1", action="store_true", help="после 10 с блокировки сократить окно MMIO PL1 на 5 с")
+    mode.add_argument("--check", action="store_true", help="print one read-only snapshot and exit")
+    mode.add_argument("--test-pl1", action="store_true", help="shorten the MMIO PL1 window for 5 seconds after 10 seconds of continuous throttling")
     args = parser.parse_args()
     before = snapshot()
     saved = before.get(TAU, "NA")
     if any(before[f"cpu{i}_{reg}"] == "NA" for i in (0, 4) for reg in ("19c", "64f")):
-        print("MSR недоступны. Проверьте права и модуль msr.", file=sys.stderr)
+        print("Cannot read MSRs. Check permissions and confirm that the msr module is loaded.", file=sys.stderr)
         if not args.check:
             return 1
     test = args.test_pl1 and eligible(saved) and os.access(WINDOW, os.W_OK)
     if args.test_pl1 and not test:
-        print("Тест MMIO недоступен. Только сбор данных.", file=sys.stderr)
+        print("MMIO test unavailable. Recording only.", file=sys.stderr)
     writer = csv.DictWriter(sys.stdout, ["phase", "seconds", "sleep_s", *before], lineterminator="\n")
     writer.writeheader()
     writer.writerow(dict(phase="before", seconds=0, sleep_s=0, **before))
     sys.stdout.flush()
     if args.check:
         return 0
-    print(f"Окно PL1 {saved} мкс. Тест MMIO {'включён' if test else 'выключен'}. Ожидаю сон.", file=sys.stderr)
+    print(f"PL1 window {saved} us. MMIO test {'enabled' if test else 'disabled'}. Waiting for suspend.", file=sys.stderr)
     initial = sleep_seconds()
     while (duration := sleep_seconds() - initial) < 5:
         time.sleep(0.25)
     start = time.monotonic()
-    print(f"Сон {duration:.0f} с. Записываю 60 с.", file=sys.stderr)
+    print(f"Resumed after {duration:.0f} seconds of sleep. Recording for 60 seconds.", file=sys.stderr)
 
     recovery = None
     intervention = None
@@ -213,23 +213,23 @@ def main():
             longest = max(longest, continuous)
         if test and continuous >= 10 and elapsed <= 15:
             test = False
-            print(f"Блокировка PL1 наблюдается {continuous:.2f} с подряд. Проверяю короткое окно.", file=sys.stderr)
+            print(f"PL1 throttling persisted for {continuous:.2f} seconds. Testing a shorter window.", file=sys.stderr)
             pulse(saved, record)
         if not args.test_pl1 and elapsed < 8:
             time.sleep(0.05)
         else:
             time.sleep(0.25 if elapsed < 15 else 0.5)
-    print(f"Готово. Замеров с PL1 и частотой до 420 МГц вне импульса — {count}.", file=sys.stderr)
+    print(f"Recorded {count} samples outside the test pulse with PL1 active and all cores at or below 420 MHz.", file=sys.stderr)
     if count:
-        print(f"Самая длинная серия до вмешательства или конца наблюдения — {longest:.2f} с.", file=sys.stderr)
+        print(f"Longest continuous throttling observed before the test or end of recording — {longest:.2f} s.", file=sys.stderr)
     if recovery is not None:
-        print(f"Первый замер без PL1 с частотой выше 500 МГц через {recovery:.2f} с.", file=sys.stderr)
+        print(f"First sample above 500 MHz with PL1 clear at {recovery:.2f} seconds after recording started.", file=sys.stderr)
         if intervention is not None and recovery >= intervention:
-            print(f"От начала короткого окна прошло {recovery - intervention:.2f} с.", file=sys.stderr)
+            print(f"Recovery occurred {recovery - intervention:.2f} seconds after the test pulse began.", file=sys.stderr)
     elif count:
-        print("Восстановление за время записи не подтверждено.", file=sys.stderr)
+        print("The trace did not confirm recovery.", file=sys.stderr)
     else:
-        print("В записанных замерах блокировка не обнаружена.", file=sys.stderr)
+        print("No sustained 400 MHz PL1 limit was detected in the recorded samples.", file=sys.stderr)
     return 0
 
 

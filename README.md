@@ -9,7 +9,18 @@ limit (PL1), then restores both windows. The power limits in watts stay unchange
 The module source and Makefile in [x9-shawn](x9-shawn/) are unmodified copies
 from [Shawn Nematbakhsh's repository](https://github.com/snematbakhsh/lunar-lake-s2idle-pl1/tree/51d091abb00f622a3b79b6d57e12f9ea7db852dd/kmod).
 The module is licensed under [GPL-2.0-only](x9-shawn/COPYING).
-It runs outside the mainline kernel tree and accesses CPU registers directly.
+This out-of-tree module accesses CPU registers directly.
+
+## Is this workaround relevant to your laptop?
+
+This package was tested on a ThinkPad X9-15 Gen 1 with an Intel Core Ultra 7
+258V running Arch Linux. The module targets Intel Lunar Lake processors.
+The diagnostic script assumes eight cores and samples MSRs on CPUs 0 and 4.
+
+If the desktop feels slow after a long sleep, [record a resume](#record-one-resume)
+before installing the module. Look for several consecutive samples with all
+eight cores near 400,000 kHz and `PL1` in both `cpu0_active` and `cpu4_active`.
+A single low frequency reading while the CPU is idle is inconclusive.
 
 ## Build
 
@@ -66,6 +77,12 @@ script uses `sudo` to read model-specific registers (MSRs). After at least
 five seconds of sleep, it records the first minute of samples after resume
 in a CSV file and saves the corresponding journal entries alongside it.
 
+The default recording leaves power settings unchanged. To check access before
+a long sleep, run `sudo python3 -I x9_resume.py --check`. If MSRs are unavailable,
+check whether the `msr` kernel module is loaded. The optional `--test-pl1` mode
+writes to the MMIO window. Avoid it while the kernel module or legacy hook is active.
+
+Review the log for hostnames and other identifying details before sharing it.
 Git ignores `resume*.csv` and `resume*.log`. The package excludes the legacy
 `99-x9-pl1` hook and the diagnostic scripts.
 

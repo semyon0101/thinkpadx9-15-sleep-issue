@@ -13,7 +13,7 @@ check_layout() {
        $(<"$domain/name") == package-0 &&
        $(<"$domain/constraint_0_name") == long_term &&
        $(<"$domain/enabled") == 1 ]] || {
-        echo 'X9 PL1 — неподходящая модель или интерфейс RAPL' >&2
+        echo 'X9 PL1 — unsupported laptop model or RAPL interface' >&2
         return 1
     }
 }
@@ -26,13 +26,13 @@ restore() {
     for ((attempt=1; attempt<=3; attempt++)); do
         if [[ $(<"$window") == "$saved" ]] ||
            { printf '%s\n' "$saved" > "$window" && [[ $(<"$window") == "$saved" ]]; }; then
-            echo "X9 PL1 — восстановлено $saved мкс"
+            echo "X9 PL1 — restored the original window of $saved us"
             : > "$state"
             return 0
         fi
         /usr/bin/sleep 0.1
     done
-    echo "X9 PL1 — ошибка восстановления $saved мкс в $window" >&2
+    echo "X9 PL1 — failed to restore $saved us in $window" >&2
     return 1
 }
 
@@ -41,7 +41,7 @@ pulse() {
     local saved actual
     saved=$(<"$window")
     [[ $saved =~ ^[0-9]+$ && $saved -gt 1000000 && -w $window ]] || {
-        echo "X9 PL1 — пропуск, проверьте доступ и текущее окно ($saved мкс)" >&2
+        echo "X9 PL1 — skipping pulse. Check write access and the current window ($saved us)" >&2
         return 1
     }
     printf '%s\n' "$saved" > "$state"
@@ -49,9 +49,9 @@ pulse() {
     trap 'exit 1' TERM INT HUP
     printf '125000\n' > "$window"
     actual=$(<"$window")
-    echo "X9 PL1 — исходное окно $saved мкс, прочитано $actual мкс"
+    echo "X9 PL1 — original window $saved us, read back $actual us"
     [[ $actual =~ ^[0-9]+$ && $actual -ge 120000 && $actual -le 130000 ]] || {
-        echo 'X9 PL1 — неожиданное окно, возвращаю исходное' >&2
+        echo 'X9 PL1 — unexpected window value, restoring the original setting' >&2
         return 1
     }
     /usr/bin/sleep 5
@@ -68,7 +68,7 @@ case ${1:-} in
     restore) restore ;;
     --check)
         check_layout
-        echo "X9 PL1 — текущее окно $(<"$window") мкс"
+        echo "X9 PL1 — current window $(<"$window") us"
         ;;
     --test)
         # Run synchronously without installing the hook or suspending.
@@ -78,5 +78,5 @@ case ${1:-} in
         pulse
         ;;
     pre) exit 0 ;;
-    *) echo 'Используйте --check или --test' >&2; exit 2 ;;
+    *) echo 'Use --check or --test' >&2; exit 2 ;;
 esac
